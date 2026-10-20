@@ -36,9 +36,18 @@ is the same issue. The workflow adds "Closed as duplicate of #N." under it.
 A pair you reject is two survivors: leave `duplicate_of` out of both, and say
 in each comment why they only look alike.
 
+VERDICT. Give each issue one `tag`. The workflow branches on it.
+
+- `easy-call`: the right change is clear, nobody would disagree with any decision in it, and you would be happy for the pull request to land without you. It goes straight to the implementer.
+- `needs-a-human`: somebody has to decide something first (a migration, a name, a policy, a trade), or the issue's claims did not hold up.
+- `blocked`: waiting on something outside this repository, or on information only the reporter has.
+
+A one-way door takes `needs-a-human` or `blocked`. If you are weighing it up, that weighing is the answer: it is not an easy call.
+
 COMMENT. Write one Markdown `comment` per issue in the group.
 
 - A survivor's comment is skimmable, about 20 lines. Use the style guide in the /pr skill.
+  - the tag, and one line on why;
   - whether the issue's claims hold up against the code, with evidence.
   - the blast radius, in prose: the 2–3 places that matter (modules under app/modules/, routes, tables). A schema change or a migration goes first, and loudly;
   - whether it's a one-way or a two-way door
