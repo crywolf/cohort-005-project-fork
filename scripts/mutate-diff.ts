@@ -23,7 +23,13 @@
  * result.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, statSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  statSync,
+  readdirSync,
+  unlinkSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 /**
@@ -141,6 +147,80 @@ function isSource(file: string): boolean {
   return /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file);
 }
 
+/**
+ * A file whose change can flip a mutant's result: a test file, or the setup
+ * the tests share (`app/test/`). Stryker's incremental cache re-examines a
+ * mutant only when the mutated source changes. A changed test can flip it
+ * too, and Stryker cannot see that — after you add the test that kills a
+ * survivor, the cache answers "Survived" from the old run and hides the
+ * progress. A source change it handles itself, so the cache is dropped for
+ * this reason only, and a fix-one-mutant rerun keeps its incremental speed.
+ */
+function isSuiteFile(file: string): boolean {
+  return /\.test\.tsx?$/.test(file) || /(?:^|\/)test\//.test(file);
+}
+
+/** Every suite file below a directory, as a path from the repository root. */
+function suiteFiles(dir: string): string[] {
+  const absolute = resolve(repoRoot, dir);
+  if (!existsSync(absolute)) return [];
+  return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) return suiteFiles(child);
+    return isSuiteFile(child) ? [child] : [];
+  });
+}
+
+/**
+ * Drop the incremental cache when this run cannot trust it: either the suite
+ * is newer than it (see `isSuiteFile`), or it does not parse (a truncated
+ * write crashes Stryker deep in `readIncrementalReport`, with an error that
+ * says nothing about the cache).
+ *
+ * The config keeps the cache (see `stryker.conf.mjs`); this only takes it
+ * away when its results would be a wrong answer rather than a fast one.
+ */
+function dropStaleIncrementalCache(): void {
+  const cachePath = resolve(repoRoot, "reports/stryker-incremental.json");
+  if (!existsSync(cachePath)) return;
+  const cacheMtime = statSync(cachePath).mtimeMs;
+  const suite = [
+    ...suiteFiles("app"),
+    ...suiteFiles("request-logger"),
+    "vitest.config.ts",
+  ];
+  const newer = suite.filter(
+    (file) => statSync(resolve(repoRoot, file)).mtimeMs > cacheMtime
+  );
+  if (newer.length === 0) {
+    try {
+      JSON.parse(readFileSync(cachePath, "utf8"));
+      return;
+    } catch {
+      console.log(
+        "The incremental cache does not parse. Dropped it: Stryker would " +
+          "otherwise stop with an error that says nothing about the cache."
+      );
+    }
+  } else {
+    console.log(
+      `The suite changed since the incremental cache was written ` +
+        `(${newer.length} file(s), newest: ` +
+        `${newer
+          .sort(
+            (a, b) =>
+              statSync(resolve(repoRoot, b)).mtimeMs -
+              statSync(resolve(repoRoot, a)).mtimeMs
+          )
+          .slice(0, 3)
+          .join(", ")}).\n` +
+        "Dropped the cache: a result from before the new tests would hide " +
+        "what they kill. This run grades every mutant fresh."
+    );
+  }
+  unlinkSync(cachePath);
+}
+
 function isTested(file: string): boolean {
   return TESTED_ROOTS.some((root) => file.startsWith(root));
 }
@@ -240,6 +320,8 @@ for (const { file, lines } of targets) {
   console.log(`  - ${file}${lines ? ` (lines ${lines.join(", ")})` : ""}`);
 }
 console.log();
+
+dropStaleIncrementalCache();
 
 // Stryker reads `file:70-73` as lines 70 to 73 of that file.
 const mutate = targets.flatMap(({ file, lines }) =>

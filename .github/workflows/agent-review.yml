@@ -163,6 +163,11 @@ jobs:
       - name: Install Pi
         run: npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 
+      - name: Set up agent-browser
+        # A browser the agent can verify a change in, without deciding to
+        # install one mid-run. Cached, so this costs seconds after the first.
+        uses: ./.github/actions/setup-agent-browser
+
       - name: Migrate and seed the database
         # The pre-commit hook runs on every commit the agent makes, and the
         # repo's checks need a database.

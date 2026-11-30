@@ -12,6 +12,9 @@ npm install -g agent-browser
 agent-browser install
 ```
 
+CI does the same through `.github/actions/setup-agent-browser`, cached across
+runs — the agent never installs it mid-run.
+
 ## Asking your own question
 
 Start the app with `npm run dev` first. The examples below use

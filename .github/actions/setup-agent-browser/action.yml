@@ -1,0 +1,42 @@
+name: Set up agent-browser
+description: >-
+  Installs the agent-browser CLI and its Chromium, and caches both across
+  runs. On a cache hit both install steps are no-ops. Bump the version below
+  when upgrading: the cache key carries it, so the first run after a bump
+  reinstalls.
+
+inputs:
+  version:
+    description: The agent-browser version to install.
+    required: false
+    default: "0.44.0"
+
+runs:
+  using: composite
+  steps:
+    - name: Cache agent-browser and its Chromium
+      uses: actions/cache@v4
+      with:
+        # The CLI goes under a fixed prefix: a plain `npm install -g` lands
+        # inside setup-node's toolcache directory, which the cache cannot
+        # treat as one place. The Chromium lives in Playwright's cache.
+        path: |
+          ~/.agent-browser
+          ~/.cache/ms-playwright
+        key: agent-browser-${{ runner.os }}-${{ inputs.version }}
+
+    - name: Install agent-browser and its Chromium
+      shell: bash
+      run: |
+        set -euo pipefail
+        prefix="$HOME/.agent-browser"
+        bin="$prefix/bin/agent-browser"
+        if [ ! -x "$bin" ]; then
+          # --ignore-scripts, like the Pi install: the CLI's binary ships in
+          # the package, and nothing in it needs a postinstall.
+          npm install -g --ignore-scripts --prefix "$prefix" \
+            "agent-browser@${{ inputs.version }}"
+        fi
+        # A no-op when the Chromium above was restored from the cache.
+        "$bin" install
+        echo "$prefix/bin" >> "$GITHUB_PATH"

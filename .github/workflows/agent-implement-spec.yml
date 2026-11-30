@@ -306,6 +306,11 @@ jobs:
       - name: Install Pi
         run: npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 
+      - name: Set up agent-browser
+        # A browser the agent can verify a change in, without deciding to
+        # install one mid-run. Cached, so this costs seconds after the first.
+        uses: ./.github/actions/setup-agent-browser
+
       - name: Decompose the spec into a queue
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -411,6 +416,11 @@ jobs:
 
       - name: Install Pi
         run: npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+
+      - name: Set up agent-browser
+        # A browser the agent can verify a change in, without deciding to
+        # install one mid-run. Cached, so this costs seconds after the first.
+        uses: ./.github/actions/setup-agent-browser
 
       - name: Migrate and seed the database
         run: |

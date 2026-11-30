@@ -32,6 +32,9 @@ const config = {
   // first run without a cache, does not apply. The gain: after you correct
   // one mutant, Stryker examines again only the mutants that your correction
   // can affect. The cache is a local file, and `.gitignore` excludes it.
+  // Stryker cannot see test changes, so a cached result can predate a test
+  // you added; `scripts/mutate-diff.ts` drops the cache before any run whose
+  // suite is newer than it.
   incremental: true,
   incrementalFile: "reports/stryker-incremental.json",
   // Keep this list empty. `scripts/mutate-diff.ts` supplies the files of the
