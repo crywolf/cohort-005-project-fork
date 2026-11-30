@@ -75,6 +75,24 @@ const deleteCommentSchema = z.object({
   commentId: z.coerce.number().int(),
 });
 
+/** Coercion for an id that arrives on a form: the quiz's, and every answer's. */
+const formIdSchema = z.coerce.number().int();
+
+/**
+ * One radio answer: a form field named "question-<id>" holding the id of the
+ * option the Student chose. Anything else on the form is not an answer.
+ */
+function parseAnswer(
+  key: string,
+  value: FormDataEntryValue
+): { questionId: number; optionId: number } | null {
+  const match = key.match(/^question-(\d+)$/);
+  if (!match) return null;
+  const optionId = formIdSchema.safeParse(value);
+  if (!optionId.success) return null;
+  return { questionId: formIdSchema.parse(match[1]), optionId: optionId.data };
+}
+
 /**
  * The course named by this route's slug, through this lesson. A lesson in
  * another course, or a malformed lesson id, counts as not found.
@@ -427,10 +445,12 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   if (intent === "submit-quiz") {
-    const quizId = Number(formData.get("quizId"));
-    if (isNaN(quizId)) {
+    const parsedQuizId = formIdSchema.safeParse(formData.get("quizId"));
+    if (!parsedQuizId.success) {
       throw data("Invalid quiz ID", { status: 400 });
     }
+    const quizId = parsedQuizId.data;
+
     // Scope the quiz to this lesson so a quiz elsewhere can't be reached by
     // posting its id to this route.
     const quiz = getQuizById(db, quizId);
@@ -438,16 +458,10 @@ export async function action({ params, request }: Route.ActionArgs) {
       throw data("Quiz not found", { status: 404 });
     }
 
-    // Collect answers: form fields named "question-{questionId}" with value = optionId
     const selectedAnswers: Record<number, number> = {};
     for (const [key, value] of formData.entries()) {
-      if (key.startsWith("question-")) {
-        const questionId = Number(key.replace("question-", ""));
-        const optionId = Number(value);
-        if (!isNaN(questionId) && !isNaN(optionId)) {
-          selectedAnswers[questionId] = optionId;
-        }
-      }
+      const answer = parseAnswer(key, value);
+      if (answer) selectedAnswers[answer.questionId] = answer.optionId;
     }
 
     const result = computeResult(db, currentUserId, {
