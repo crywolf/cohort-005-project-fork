@@ -80,15 +80,12 @@ function fetchCourseLessons(db: Db, course: CourseRow) {
 
   const moduleIds = courseModules.map((m) => m.id);
 
-  const courseLessons =
-    moduleIds.length > 0
-      ? db
-          .select()
-          .from(lessons)
-          .where(inArray(lessons.moduleId, moduleIds))
-          .orderBy(lessons.position)
-          .all()
-      : [];
+  const courseLessons = db
+    .select()
+    .from(lessons)
+    .where(inArray(lessons.moduleId, moduleIds))
+    .orderBy(lessons.position)
+    .all();
 
   return {
     ...course,
@@ -144,8 +141,8 @@ function courseLessonIds(db: Db, courseId: number): number[] {
     .all()
     .map((m) => m.id);
 
-  if (moduleIds.length === 0) return [];
-
+  // An empty inArray matches nothing, so a course with no modules yields no
+  // lessons and needs no guard of its own.
   return db
     .select({ id: lessons.id })
     .from(lessons)
@@ -161,7 +158,6 @@ export function getLessonProgressForCourse(
   courseId: number
 ) {
   const courseLessons = courseLessonIds(db, courseId);
-  if (courseLessons.length === 0) return [];
 
   return db
     .select()

@@ -95,6 +95,17 @@ describe("getCourseWithDetails", () => {
   });
 
   it("keeps another course's lessons out of the course's curriculum", () => {
+    // Two modules in this course, so the query must group each module's own
+    // lessons, and one lesson in another course that must not appear.
+    const secondModule = db
+      .insert(schema.modules)
+      .values({ courseId: base.course.id, title: "Second", position: 2 })
+      .returning()
+      .get();
+    db.insert(schema.lessons)
+      .values({ moduleId: secondModule.id, title: "Lesson 3", position: 1 })
+      .run();
+
     const otherCourse = db
       .insert(schema.courses)
       .values({
@@ -126,9 +137,9 @@ describe("getCourseWithDetails", () => {
       .run();
 
     const course = getCourseWithDetails(db, base.course.id);
-    expect(course?.modules[0].lessons.map((l) => l.title)).toEqual([
-      "Lesson 1",
-      "Lesson 2",
+    expect(course?.modules.map((m) => m.lessons.map((l) => l.title))).toEqual([
+      ["Lesson 1", "Lesson 2"],
+      ["Lesson 3"],
     ]);
   });
 });
@@ -137,6 +148,17 @@ describe("markLessonInProgress", () => {
   it("records InProgress once and does not downgrade a completed lesson", () => {
     markLessonInProgress(db, base.user.id, lessonIds[0]);
     markLessonInProgress(db, base.user.id, lessonIds[0]);
+    const rows = db
+      .select()
+      .from(schema.lessonProgress)
+      .where(
+        and(
+          eq(schema.lessonProgress.userId, base.user.id),
+          eq(schema.lessonProgress.lessonId, lessonIds[0])
+        )
+      )
+      .all();
+    expect(rows).toHaveLength(1);
     expect(getLessonProgress(db, base.user.id, lessonIds[0])).toMatchObject({
       status: LessonProgressStatus.InProgress,
     });
