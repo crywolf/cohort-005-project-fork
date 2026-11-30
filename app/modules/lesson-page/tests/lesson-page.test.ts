@@ -93,6 +93,44 @@ describe("getCourseWithDetails", () => {
   it("returns null for an unknown course", () => {
     expect(getCourseWithDetails(db, 99999)).toBeNull();
   });
+
+  it("keeps another course's lessons out of the course's curriculum", () => {
+    const otherCourse = db
+      .insert(schema.courses)
+      .values({
+        title: "Other Course",
+        slug: "other-course",
+        description: markdown("Not this course."),
+        salesCopy: markdown("Not this course."),
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: schema.CourseStatus.Published,
+      })
+      .returning()
+      .get();
+    const otherModule = db
+      .insert(schema.modules)
+      .values({
+        courseId: otherCourse.id,
+        title: "Other module",
+        position: 1,
+      })
+      .returning()
+      .get();
+    db.insert(schema.lessons)
+      .values({
+        moduleId: otherModule.id,
+        title: "Not this course",
+        position: 1,
+      })
+      .run();
+
+    const course = getCourseWithDetails(db, base.course.id);
+    expect(course?.modules[0].lessons.map((l) => l.title)).toEqual([
+      "Lesson 1",
+      "Lesson 2",
+    ]);
+  });
 });
 
 describe("markLessonInProgress", () => {
@@ -114,6 +152,39 @@ describe("markLessonInProgress", () => {
     expect(progress).toMatchObject({
       status: LessonProgressStatus.Completed,
     });
+    expect(progress?.completedAt).toBe(completedAt.toISOString());
+  });
+
+  it("completes the existing progress row rather than adding one", () => {
+    markLessonInProgress(db, base.user.id, lessonIds[0]);
+    const completedAt = new Date("2026-01-02T09:00:00Z");
+    markLessonComplete(db, base.user.id, {
+      lessonId: lessonIds[0],
+      completedAt,
+    });
+
+    const rows = db
+      .select()
+      .from(schema.lessonProgress)
+      .where(
+        and(
+          eq(schema.lessonProgress.userId, base.user.id),
+          eq(schema.lessonProgress.lessonId, lessonIds[0])
+        )
+      )
+      .all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe(LessonProgressStatus.Completed);
+    expect(rows[0].completedAt).toBe(completedAt.toISOString());
+  });
+
+  it("completes a lesson the Student never started, with that moment as its timestamp", () => {
+    const completedAt = new Date("2026-01-02T09:00:00Z");
+    const progress = markLessonComplete(db, base.user.id, {
+      lessonId: lessonIds[0],
+      completedAt,
+    });
+    expect(progress?.status).toBe(LessonProgressStatus.Completed);
     expect(progress?.completedAt).toBe(completedAt.toISOString());
   });
 });
@@ -149,6 +220,44 @@ describe("watch state", () => {
     expect(getLastWatchPosition(db, base.user.id, lessonIds[0])).toBe(999);
   });
 
+  it("reads watch progress partway through, from the furthest position", () => {
+    db.insert(schema.videoWatchEvents)
+      .values({
+        userId: base.user.id,
+        lessonId: lessonIds[0],
+        positionSeconds: 300,
+        eventType: "progress",
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+
+    expect(
+      calculateWatchProgress(db, base.user.id, {
+        lessonId: lessonIds[0],
+        videoDurationSeconds: 600,
+      })
+    ).toBe(50);
+  });
+
+  it("treats a lesson with no duration as unwatched", () => {
+    db.insert(schema.videoWatchEvents)
+      .values({
+        userId: base.user.id,
+        lessonId: lessonIds[0],
+        positionSeconds: 300,
+        eventType: "progress",
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+
+    expect(
+      calculateWatchProgress(db, base.user.id, {
+        lessonId: lessonIds[0],
+        videoDurationSeconds: 0,
+      })
+    ).toBe(0);
+  });
+
   it("keeps another course's progress out of a course with no lessons", () => {
     // The Student has progress somewhere else; this course has no lessons.
     markLessonInProgress(db, base.user.id, lessonIds[0]);
@@ -171,6 +280,21 @@ describe("watch state", () => {
       getLessonProgressForCourse(db, base.user.id, emptyCourse.id)
     ).toEqual([]);
   });
+
+  it("returns the progress the Student has in a course that has lessons", () => {
+    markLessonInProgress(db, base.user.id, lessonIds[0]);
+    markLessonInProgress(db, base.user.id, lessonIds[1]);
+
+    const records = getLessonProgressForCourse(
+      db,
+      base.user.id,
+      base.course.id
+    );
+    expect(records.map((r) => r.lessonId)).toEqual(lessonIds);
+    expect(
+      records.every((r) => r.status === LessonProgressStatus.InProgress)
+    ).toBe(true);
+  });
 });
 
 describe("getLessonThread", () => {
@@ -192,6 +316,41 @@ describe("getLessonThread", () => {
       .run();
 
     expect(getLessonThread(db, lessonIds[0])).toHaveLength(0);
+  });
+
+  it("blanks the body of a deleted question", () => {
+    const question = seedComment(lessonIds[0], "Deleted later");
+    seedComment(lessonIds[0], "Still here", question.id);
+    db.update(schema.comments)
+      .set({ deletedAt: new Date().toISOString() })
+      .where(and(eq(schema.comments.id, question.id)))
+      .run();
+
+    const thread = getLessonThread(db, lessonIds[0]);
+    expect(thread[0]?.body).toEqual(markdown(""));
+  });
+
+  it("drops a deleted reply", () => {
+    const question = seedComment(lessonIds[0], "What does any mean?");
+    const reply = seedComment(lessonIds[0], "Gone later", question.id);
+    db.update(schema.comments)
+      .set({ deletedAt: new Date().toISOString() })
+      .where(and(eq(schema.comments.id, reply.id)))
+      .run();
+
+    const thread = getLessonThread(db, lessonIds[0]);
+    expect(thread).toHaveLength(1);
+    expect(thread[0].replies).toEqual([]);
+  });
+
+  it("drops a reply whose parent is not a question", () => {
+    const question = seedComment(lessonIds[0], "What does any mean?");
+    const reply = seedComment(lessonIds[0], "A reply", question.id);
+    seedComment(lessonIds[0], "A reply to a reply", reply.id);
+
+    const thread = getLessonThread(db, lessonIds[0]);
+    expect(thread).toHaveLength(1);
+    expect(thread[0].replies.map((r) => r.body)).toEqual(["A reply"]);
   });
 
   it("keeps a deleted question that still has replies, and marks its author", () => {
