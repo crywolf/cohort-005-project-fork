@@ -3,27 +3,68 @@ import * as path from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { z } from "zod/v4";
-import { claudeAgent, required, writeJson } from "../shared/common";
+import { claudeAgent, outputDir, required, writeJson } from "../shared/common";
 import { extractionPrompt } from "../shared/extraction-prompt";
 import { runWithExtraction } from "../shared/run-with-extraction";
 import { diffLines } from "./diff-lines";
+import { specSchema, standardsSchema } from "./findings-schema";
 import { reviewSchema } from "./review-schema";
 
 const BASE_REF = required("BASE_REF");
 
-// The agent fixes and commits, writes the verdict file, and hands back the
-// findings it left. The workflow pushes the commits, posts the verdict and
-// the inline comments, and marks the PR ready.
-const result = await runWithExtraction({
-  name: "review",
+const promptFile = (name: string) => path.join(import.meta.dirname, name);
+
+const shared = {
   agent: claudeAgent(),
   sandbox: noSandbox(),
-  logging: { type: "stdout" },
-  promptFile: path.join(import.meta.dirname, "prompt.md"),
+  logging: { type: "stdout" as const },
   promptArgs: {
     PR_NUMBER: required("PR_NUMBER"),
     BRANCH: required("BRANCH"),
     BASE_REF,
+  },
+};
+
+// The two axes of .agents/skills/code-review/SKILL.md, as two read-only
+// runs. Their contexts stay separate because they are separate runs: neither
+// sees how the other read the diff, and the fixer below never sees either
+// session — only their reports.
+const standards = await runWithExtraction({
+  ...shared,
+  name: "review (standards)",
+  promptFile: promptFile("standards-prompt.md"),
+  output: sandcastle.Output.object({
+    tag: "findings",
+    schema: standardsSchema,
+  }),
+  extractionPrompt: extractionPrompt("findings", standardsSchema),
+});
+
+const spec = await runWithExtraction({
+  ...shared,
+  name: "review (spec)",
+  promptFile: promptFile("spec-prompt.md"),
+  output: sandcastle.Output.object({ tag: "findings", schema: specSchema }),
+  extractionPrompt: extractionPrompt("findings", specSchema),
+});
+
+const standardsReport = path.join(outputDir(), "standards-findings.json");
+const specReport = path.join(outputDir(), "spec-findings.json");
+writeJson("standards-findings.json", standards.output);
+writeJson("spec-findings.json", spec.output);
+
+// The fixer verifies the findings against the code, commits the fixes,
+// writes the verdict file, and hands back the findings it left. The workflow
+// pushes the commits, posts the verdict and the inline comments, and marks
+// the PR ready.
+const result = await runWithExtraction({
+  ...shared,
+  name: "review",
+  promptFile: promptFile("prompt.md"),
+  promptArgs: {
+    ...shared.promptArgs,
+    STANDARDS_REPORT: standardsReport,
+    SPEC_REPORT: specReport,
   },
   output: sandcastle.Output.object({ tag: "comments", schema: reviewSchema }),
   extractionPrompt: extractionPrompt("comments", reviewSchema),
