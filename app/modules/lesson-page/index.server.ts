@@ -9,7 +9,6 @@ export {
   markLessonInProgress,
   getLastWatchPosition,
   calculateWatchProgress,
-  getCourseForLesson,
   getCommentById,
   getLessonThread,
   renderThread,
