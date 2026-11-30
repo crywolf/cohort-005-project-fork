@@ -1,42 +1,26 @@
 name: Set up agent-browser
 description: >-
-  Installs the agent-browser CLI and its Chromium, and caches both across
-  runs. On a cache hit both install steps are no-ops. Bump the version below
-  when upgrading: the cache key carries it, so the first run after a bump
-  reinstalls.
-
-inputs:
-  version:
-    description: The agent-browser version to install.
-    required: false
-    default: "0.44.0"
+  The agent-browser CLI is a devDependency, so `npm ci` already installed it.
+  This installs the Chromium it runs on, cached across runs. On a cache hit
+  this costs under a second.
 
 runs:
   using: composite
   steps:
-    - name: Cache agent-browser and its Chromium
+    - name: Cache the Chromium
       uses: actions/cache@v4
       with:
-        # The CLI goes under a fixed prefix: a plain `npm install -g` lands
-        # inside setup-node's toolcache directory, which the cache cannot
-        # treat as one place. The Chromium lives in Playwright's cache.
-        path: |
-          ~/.agent-browser
-          ~/.cache/ms-playwright
-        key: agent-browser-${{ runner.os }}-${{ inputs.version }}
+        path: ~/.cache/ms-playwright
+        key: agent-browser-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-    - name: Install agent-browser and its Chromium
+    - name: Install the Chromium
       shell: bash
       run: |
         set -euo pipefail
-        prefix="$HOME/.agent-browser"
-        bin="$prefix/bin/agent-browser"
-        if [ ! -x "$bin" ]; then
-          # --ignore-scripts, like the Pi install: the CLI's binary ships in
-          # the package, and nothing in it needs a postinstall.
-          npm install -g --ignore-scripts --prefix "$prefix" \
-            "agent-browser@${{ inputs.version }}"
-        fi
-        # A no-op when the Chromium above was restored from the cache.
-        "$bin" install
-        echo "$prefix/bin" >> "$GITHUB_PATH"
+        # Self-healing on a version bump: if the lockfile's agent-browser
+        # wants a newer Chrome for Testing than the cache holds, this
+        # downloads it, and the run is only slower by one download.
+        npx agent-browser install
+        # The agent calls `agent-browser` from its own shell, outside any
+        # npm script, so node_modules/.bin must be on PATH.
+        echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"

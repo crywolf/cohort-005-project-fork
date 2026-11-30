@@ -5,15 +5,17 @@ This is how you drive a page in the app, and ask it questions.
 It uses [agent-browser](https://github.com/vercel-labs/agent-browser), a CLI
 built for exactly this — one command per action, an answer on stdout.
 
-## Once, per machine
+## Installing
+
+agent-browser is a devDependency: `npm install` brings the CLI, the same
+version locally and in CI. What it does not bring is the browser:
 
 ```bash
-npm install -g agent-browser
-agent-browser install
+npx agent-browser install
 ```
 
-CI does the same through `.github/actions/setup-agent-browser`, cached across
-runs — the agent never installs it mid-run.
+CI runs the same command through `.github/actions/setup-agent-browser`, with
+the Chromium cached across runs — the agent never installs anything mid-run.
 
 ## Asking your own question
 
