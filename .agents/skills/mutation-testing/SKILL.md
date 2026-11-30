@@ -9,7 +9,7 @@ description: Reading a Stryker mutation report from JSON — list the surviving 
 
 - `reports/mutation/mutation.json` — **the report**: the result of the last run, and the file to query.
 - `reports/mutation/mutation.html` — the same data, for a human to open in a browser.
-- `reports/stryker-incremental.json` — the incremental **cache**. Same shape, but it carries results merged from earlier runs, so a mutant in it may be stale.
+- `reports/stryker-incremental.json` — the incremental **cache**. Same shape, but it carries results merged from earlier runs. `npm run test:mutation` drops it automatically when the suite is newer than the cache, so a fresh run never reads results that predate your new tests; what you read between runs can still be stale.
 
 ## The survivors
 

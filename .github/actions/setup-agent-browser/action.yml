@@ -1,0 +1,26 @@
+name: Set up agent-browser
+description: >-
+  The agent-browser CLI is a devDependency, so `npm ci` already installed it.
+  This installs the Chromium it runs on, cached across runs. On a cache hit
+  this costs under a second.
+
+runs:
+  using: composite
+  steps:
+    - name: Cache the Chromium
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: agent-browser-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+    - name: Install the Chromium
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Self-healing on a version bump: if the lockfile's agent-browser
+        # wants a newer Chrome for Testing than the cache holds, this
+        # downloads it, and the run is only slower by one download.
+        npx agent-browser install
+        # The agent calls `agent-browser` from its own shell, outside any
+        # npm script, so node_modules/.bin must be on PATH.
+        echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
