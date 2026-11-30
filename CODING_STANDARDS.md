@@ -62,13 +62,40 @@ notes loader ran one query per lesson, forty lessons per course.
 
 A query with no limit is fine on a seeded database and fatal on a real one.
 If the row count is a function of how long the product has been alive, add a
-limit. The instructor's students page timed out on the first big course.
+limit. A detail page's subresources are not exempt: the discussion under one
+lesson grows as fast as any list page. The instructor's students page timed
+out on the first big course.
 
 ## Soft-delete anything a person can point at
 
 If another row references it, or a person has a link to it, do not delete it.
 Mark it deleted and filter it out on read. Deleting a lesson used to take the
 learners' notes and bookmarks with it.
+
+## A configured threshold decides
+
+When the product shows a person a number they configured — a quiz's passing
+score, a refund window — the code that decides the outcome reads that number.
+A literal that copies it is two values that must agree, and one day they will
+not. The quiz graded pass/fail against a hardcoded `0.7` while the page showed
+the Student the Instructor's `passingScore`.
+
+## Measure a shared limit the same way on both sides
+
+When a client and a server enforce one limit, both sides measure the same
+value the same way. The note editor counted the raw draft while the save
+action counted the plain text of the trimmed body, so a draft over the limit
+only because of trailing whitespace was blocked by an editor that would have
+saved.
+
+## A fixed-depth view states what it drops
+
+A query that builds a shape with a fixed depth — two levels of replies — says
+so next to the query, and a row it cannot place is dropped by a check that
+names the rule. `getLessonThread` dropped a reply to a reply as a side effect
+of an empty parent lookup; the row silently vanished. The UI prevented that
+case at the time, but the data layer gave no sign of the contract it
+enforced.
 
 ## Enumerations live in the schema file
 
