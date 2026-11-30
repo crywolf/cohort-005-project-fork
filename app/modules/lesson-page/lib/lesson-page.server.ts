@@ -12,7 +12,7 @@ import {
   LessonProgressStatus,
   UserRole,
 } from "~/db/schema";
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { renderComment } from "~/lib/comment-markdown.server";
 import { markdown, type Markdown } from "~/lib/text";
 import type { RenderedComment } from "~/components/comment-thread";
@@ -85,7 +85,7 @@ function fetchCourseLessons(db: Db, course: CourseRow) {
       ? db
           .select()
           .from(lessons)
-          .where(or(...moduleIds.map((mid) => eq(lessons.moduleId, mid))))
+          .where(inArray(lessons.moduleId, moduleIds))
           .orderBy(lessons.position)
           .all()
       : [];
@@ -135,25 +135,32 @@ export function getLessonProgress(db: Db, userId: number, lessonId: number) {
     .get();
 }
 
+/** The ids of every lesson in the course, across all of its modules, in order. */
+function courseLessonIds(db: Db, courseId: number): number[] {
+  const moduleIds = db
+    .select({ id: modules.id })
+    .from(modules)
+    .where(eq(modules.courseId, courseId))
+    .all()
+    .map((m) => m.id);
+
+  if (moduleIds.length === 0) return [];
+
+  return db
+    .select({ id: lessons.id })
+    .from(lessons)
+    .where(inArray(lessons.moduleId, moduleIds))
+    .orderBy(lessons.position)
+    .all()
+    .map((l) => l.id);
+}
+
 export function getLessonProgressForCourse(
   db: Db,
   userId: number,
   courseId: number
 ) {
-  const courseModules = db
-    .select({ id: modules.id })
-    .from(modules)
-    .where(eq(modules.courseId, courseId))
-    .all();
-
-  if (courseModules.length === 0) return [];
-
-  const courseLessons = db
-    .select({ id: lessons.id })
-    .from(lessons)
-    .where(or(...courseModules.map((m) => eq(lessons.moduleId, m.id))))
-    .all();
-
+  const courseLessons = courseLessonIds(db, courseId);
   if (courseLessons.length === 0) return [];
 
   return db
@@ -162,7 +169,7 @@ export function getLessonProgressForCourse(
     .where(
       and(
         eq(lessonProgress.userId, userId),
-        or(...courseLessons.map((l) => eq(lessonProgress.lessonId, l.id)))
+        inArray(lessonProgress.lessonId, courseLessons)
       )
     )
     .all();
