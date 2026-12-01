@@ -55,7 +55,18 @@ the rest.
 change you are reporting on trust.
 
 Screenshots are PR evidence: a before and an after for a change that shows in
-the UI.
+the UI. A screenshot of the finished app alone proves nothing about the
+change — you need the same page as the base renders it.
+`scripts/dev-ab.sh` runs both on one machine:
+
+```bash
+scripts/dev-ab.sh origin/main
+```
+
+It starts the after server on this checkout and the before server on the
+base ref from a worktree, each with its own copy of the database, and
+prints both URLs. Compare, capture your evidence, then
+`scripts/dev-ab.sh --down`.
 
 ## Embedding screenshots in a PR
 
