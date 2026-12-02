@@ -52,7 +52,9 @@ name: Agent — Explore The Tickets
 #
 # THE AGENT
 #   A Sandcastle script: .sandcastle/agent-workflows/explore/explore.ts, with
-#   its prompt next to it in prompt.md.
+#   its prompts next to it (group-prompt.md, explore-prompt.md). The Pi agent
+#   cannot start subagents from inside a run, so explore.ts starts them
+#   itself: one cheap grouping run, then one run per group, in parallel.
 #
 # WHAT IT NEEDS
 #   secrets.OPENROUTER_API_KEY — the agent's auth token.
@@ -168,6 +170,29 @@ jobs:
         if: steps.batch.outputs.numbers != '[]'
         uses: ./.github/actions/setup-agent-browser
 
+      # The explore runs share one machine, so the server and the database
+      # are prepared here, once, instead of by whichever agent got there
+      # first. Vite hands a second dev server a different port; a seed racing
+      # a reader wedges sqlite. Neither is a race worth letting an agent win.
+      - name: Migrate and seed the database
+        if: steps.batch.outputs.numbers != '[]'
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Start the dev server
+        if: steps.batch.outputs.numbers != '[]'
+        run: |
+          (nohup npm run dev > "$RUNNER_TEMP/dev.log" 2>&1 &)
+          for i in $(seq 1 30); do
+            curl -sf -o /dev/null http://localhost:5173/ && break
+            sleep 2
+          done
+          # The wait loop above swallows a server that never came up. This
+          # does not: the step goes red, and the run fails before any agent
+          # burns a batch on a dead port.
+          curl -sf -o /dev/null http://localhost:5173/
+
       - name: Explore
         if: steps.batch.outputs.numbers != '[]'
         env:
@@ -190,6 +215,17 @@ jobs:
         with:
           name: explore-evidence
           path: /tmp/evidence/*.png
+          if-no-files-found: ignore
+
+      # Each explore run logs to its own file, so parallel runs do not
+      # interleave into noise in the step log above. One artifact holds them
+      # all for the post-mortem.
+      - name: Hand the run logs to the apply job
+        if: steps.batch.outputs.numbers != '[]'
+        uses: actions/upload-artifact@v4
+        with:
+          name: explore-logs
+          path: ${{ runner.temp }}/explore-*.log
           if-no-files-found: ignore
 
   apply:
