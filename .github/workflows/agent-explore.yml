@@ -91,11 +91,12 @@ jobs:
     permissions:
       contents: read # the checkout. The tickets are read with FACTORY_PAT.
 
-    # The batch it was given, and the plan it came back with. The apply job
-    # reads both.
+    # Only the batch rides through an output: it is a handful of numbers.
+    # The plan goes over as an artifact, like the screenshots. Step and job
+    # outputs cap at ~1 MB, and a full batch of comments would have crept up
+    # on that ceiling.
     outputs:
       batch: ${{ steps.batch.outputs.numbers }}
-      plan: ${{ steps.plan.outputs.json }}
 
     env:
       GH_REPO: ${{ github.repository }}
@@ -203,11 +204,12 @@ jobs:
         run: npx tsx .sandcastle/agent-workflows/explore/explore.ts
 
       - name: Hand the plan to the apply job
-        id: plan
         if: steps.batch.outputs.numbers != '[]'
-        run: |
-          set -euo pipefail
-          echo "json=$(jq -c . "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+        uses: actions/upload-artifact@v4
+        with:
+          name: explore-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
 
       - name: Hand the screenshots to the apply job
         if: steps.batch.outputs.numbers != '[]'
@@ -255,17 +257,22 @@ jobs:
           path: /tmp/evidence
           merge-multiple: true
 
+      - name: Take the plan from the explore job
+        uses: actions/download-artifact@v4
+        with:
+          name: explore-plan
+          path: ${{ runner.temp }}
+
       - name: Check the plan
         env:
-          # Through env, never pasted into the script. A `${{ }}` inside
-          # `run:` is text bash runs, and the plan was written by an agent
-          # that has just read a pile of untrusted issues.
+          # The batch comes through env, never pasted into the script: a
+          # `${{ }}` inside `run:` is text bash runs. The plan needs none of
+          # that — it crossed jobs as a file, written by jq on the explore
+          # runner, and never passed through an Actions expression at all.
           BATCH: ${{ needs.explore.outputs.batch }}
-          PLAN: ${{ needs.explore.outputs.plan }}
         run: |
           set -euo pipefail
-          printf '%s' "$PLAN" > /tmp/plan.json
-          [ -s /tmp/plan.json ] || { echo "The explore run returned no plan." >&2; exit 1; }
+          [ -s "$RUNNER_TEMP/plan.json" ] || { echo "The explore run returned no plan." >&2; exit 1; }
 
           # Every rule, written as "what is wrong". An empty list means apply.
           jq -r --argjson batch "$BATCH" '
@@ -286,7 +293,7 @@ jobs:
                  | "#\(.number) is a duplicate of #\(.duplicate_of), which is not a surviving issue in this batch.")
               ]
             | .[]
-          ' /tmp/plan.json > /tmp/problems.txt
+          ' "$RUNNER_TEMP/plan.json" > /tmp/problems.txt
 
           if [ -s /tmp/problems.txt ]; then
             echo "Refusing the plan. Nothing was written, and the finish job marks the batch agent:blocked." >&2
@@ -304,8 +311,8 @@ jobs:
 
           # Survivors first, so "closed as duplicate of #N" points at an issue
           # that already has its findings on it.
-          for n in $(jq -r '.issues | sort_by([.duplicate_of != null, .number]) | .[].number' /tmp/plan.json); do
-            entry="$(jq -c --argjson n "$n" '.issues[] | select(.number == $n)' /tmp/plan.json)"
+          for n in $(jq -r '.issues | sort_by([.duplicate_of != null, .number]) | .[].number' "$RUNNER_TEMP/plan.json"); do
+            entry="$(jq -c --argjson n "$n" '.issues[] | select(.number == $n)' "$RUNNER_TEMP/plan.json")"
             dup="$(jq -r '.duplicate_of // empty' <<< "$entry")"
 
             if [ -n "$dup" ]; then
