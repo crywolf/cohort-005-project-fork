@@ -17,7 +17,9 @@ Never start, stop or reseed a server or the database.
 Every `agent-browser` command takes `--session {{SESSION}}`: each session is
 its own browser, yours alone. Set up the DevUI user and the dark mode your
 tickets need; localStorage is per-session, so the other explorers see
-neither your user nor your theme.
+neither your user nor your theme. `docs/agents/agent-browser.md` has the
+commands, and this app's verified shortcuts — read its "Reproducing on this
+app" section before driving the browser.
 
 Verify all claims made by the tickets as:
 

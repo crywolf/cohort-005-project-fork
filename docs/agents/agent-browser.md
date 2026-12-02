@@ -124,3 +124,45 @@ load discovers dependencies Vite has not pre-bundled, and pushes a full-page
 reload a moment after the response has finished. Absorb it once against a
 throwaway load before the real loop; otherwise it lands mid-interaction and
 every click after it hits a page that is already navigating away.
+
+## Reproducing on this app
+
+Three verified shortcuts. Each one exists because an agent lost twenty
+minutes to its absence — don't re-earn them.
+
+**The cheap toast.** Opening a course page with `?already_enrolled=1` fires a
+toast on mount (`app/routes/courses.$slug.tsx`):
+
+```bash
+agent-browser open "http://localhost:5173/courses/<slug>?already_enrolled=1"
+agent-browser eval "document.querySelector('[data-sonner-toast]')?.textContent"
+```
+
+The save buttons deep in instructor tabs (Monaco editors) fire toasts too,
+but reaching one costs a tab click, a keystroke into a code editor and a
+save. Use the URL unless the ticket is about that exact button.
+
+**React owns the textareas and inputs.** They are controlled components: a
+direct `.value` write shows in the DOM and is gone on the next render, and
+the save button stays disabled. Write through React by calling the native
+setter and dispatching the event it listens for:
+
+```bash
+agent-browser eval "var ta = document.querySelector('textarea');
+  var set = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype, 'value').set;
+  set.call(ta, 'the text');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));"
+```
+
+Then verify the state took: the save button enabled, the character counter
+moved — not just the textarea's `.value`.
+
+**DevUI photobombs evidence screenshots.** The floating dev panel is
+`fixed bottom-4 right-4 z-50` in both its states, so it sits in the corner
+of every capture. Hide it for the shot:
+
+```bash
+agent-browser eval \
+  "document.querySelectorAll('.fixed.z-50').forEach(el => el.style.display = 'none')"
+```
