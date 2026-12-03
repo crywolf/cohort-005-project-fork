@@ -52,7 +52,9 @@ name: Agent — Explore The Tickets
 #
 # THE AGENT
 #   A Sandcastle script: .sandcastle/agent-workflows/explore/explore.ts, with
-#   its prompt next to it in prompt.md.
+#   its prompts next to it (group-prompt.md, explore-prompt.md). The Pi agent
+#   cannot start subagents from inside a run, so explore.ts starts them
+#   itself: one cheap grouping run, then one run per group, in parallel.
 #
 # WHAT IT NEEDS
 #   secrets.OPENROUTER_API_KEY — the agent's auth token.
@@ -89,18 +91,19 @@ jobs:
     permissions:
       contents: read # the checkout. The tickets are read with FACTORY_PAT.
 
-    # The batch it was given, and the plan it came back with. The apply job
-    # reads both.
+    # Only the batch rides through an output: it is a handful of numbers.
+    # The plan goes over as an artifact, like the screenshots. Step and job
+    # outputs cap at ~1 MB, and a full batch of comments would have crept up
+    # on that ceiling.
     outputs:
       batch: ${{ steps.batch.outputs.numbers }}
-      plan: ${{ steps.plan.outputs.json }}
 
     env:
       GH_REPO: ${{ github.repository }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -122,7 +125,7 @@ jobs:
           # hidden `<!-- factory:status -->`).
           mkdir -p /tmp/explore
           gh issue list --state open --label "agent:explore" --limit 100 \
-            --json number,title,body,createdAt,comments \
+            --json number,title,body,labels,createdAt,comments \
             | jq 'map(.comments |= map(select(
                 (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
                 and (.body | contains("<!-- factory:status -->") | not))))' \
@@ -141,15 +144,35 @@ jobs:
             gh label create "agent:blocked" --color B60205 \
               --description "An agent run failed here. Its comment says how to retry" || true
           fi
-          for n in $(jq -r '.[]' <<< "$numbers"); do
-            gh issue edit "$n" --remove-label "agent:explore" || true
-            gh issue edit "$n" --remove-label "agent:blocked" || true
-            gh issue edit "$n" --add-label "agent:in-progress"
-          done
+          # The label swap, one API call per issue instead of three `gh issue
+          # edit` calls: the new label set is computed from the labels the
+          # list already returned, and one PATCH replaces the old set whole.
+          # On a batch of ten that turns ~45s of serial calls into a few
+          # seconds.
+          if [ "$numbers" != "[]" ]; then
+            jq -c 'map(
+              .labels |= (map(.name)
+                | map(select(. != "agent:explore" and . != "agent:blocked"))
+                + ["agent:in-progress"]
+                | unique)
+              | {number, labels}
+            )' /tmp/explore/issues.json > /tmp/explore/relabel.json
+            for n in $(jq -r '.[].number' /tmp/explore/relabel.json); do
+              jq -c --argjson n "$n" 'select(.number == $n) | .labels' \
+                /tmp/explore/relabel.json > "/tmp/explore/labels-$n.json"
+            done
+            # Five at a time; each worker owns its issue. A failed PATCH
+            # fails the step, like a failed --add-label did.
+            printf '%s\n' /tmp/explore/labels-*.json |
+              xargs -P 5 -I{} bash -c '
+                n="$(basename "{}" .json)"; n="${n#labels-}"
+                gh api --method PATCH "repos/$GH_REPO/issues/$n" --input "{}" --silent
+              '
+          fi
 
       - name: Setup Node.js 22
         if: steps.batch.outputs.numbers != '[]'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -168,6 +191,29 @@ jobs:
         if: steps.batch.outputs.numbers != '[]'
         uses: ./.github/actions/setup-agent-browser
 
+      # The explore runs share one machine, so the server and the database
+      # are prepared here, once, instead of by whichever agent got there
+      # first. Vite hands a second dev server a different port; a seed racing
+      # a reader wedges sqlite. Neither is a race worth letting an agent win.
+      - name: Migrate and seed the database
+        if: steps.batch.outputs.numbers != '[]'
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Start the dev server
+        if: steps.batch.outputs.numbers != '[]'
+        run: |
+          (nohup npm run dev > "$RUNNER_TEMP/dev.log" 2>&1 &)
+          for i in $(seq 1 30); do
+            curl -sf -o /dev/null http://localhost:5173/ && break
+            sleep 2
+          done
+          # The wait loop above swallows a server that never came up. This
+          # does not: the step goes red, and the run fails before any agent
+          # burns a batch on a dead port.
+          curl -sf -o /dev/null http://localhost:5173/
+
       - name: Explore
         if: steps.batch.outputs.numbers != '[]'
         env:
@@ -178,18 +224,30 @@ jobs:
         run: npx tsx .sandcastle/agent-workflows/explore/explore.ts
 
       - name: Hand the plan to the apply job
-        id: plan
         if: steps.batch.outputs.numbers != '[]'
-        run: |
-          set -euo pipefail
-          echo "json=$(jq -c . "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+        uses: actions/upload-artifact@v7
+        with:
+          name: explore-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
 
       - name: Hand the screenshots to the apply job
         if: steps.batch.outputs.numbers != '[]'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: explore-evidence
           path: /tmp/evidence/*.png
+          if-no-files-found: ignore
+
+      # Each explore run logs to its own file, so parallel runs do not
+      # interleave into noise in the step log above. One artifact holds them
+      # all for the post-mortem.
+      - name: Hand the run logs to the apply job
+        if: steps.batch.outputs.numbers != '[]'
+        uses: actions/upload-artifact@v7
+        with:
+          name: explore-logs
+          path: ${{ runner.temp }}/explore-*.log
           if-no-files-found: ignore
 
   apply:
@@ -213,23 +271,28 @@ jobs:
       - name: Take the screenshots from the explore job
         # A pattern, not a name, so a run with no screenshots finds nothing
         # and carries on.
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: explore-evidence
           path: /tmp/evidence
           merge-multiple: true
 
+      - name: Take the plan from the explore job
+        uses: actions/download-artifact@v8
+        with:
+          name: explore-plan
+          path: ${{ runner.temp }}
+
       - name: Check the plan
         env:
-          # Through env, never pasted into the script. A `${{ }}` inside
-          # `run:` is text bash runs, and the plan was written by an agent
-          # that has just read a pile of untrusted issues.
+          # The batch comes through env, never pasted into the script: a
+          # `${{ }}` inside `run:` is text bash runs. The plan needs none of
+          # that — it crossed jobs as a file, written by jq on the explore
+          # runner, and never passed through an Actions expression at all.
           BATCH: ${{ needs.explore.outputs.batch }}
-          PLAN: ${{ needs.explore.outputs.plan }}
         run: |
           set -euo pipefail
-          printf '%s' "$PLAN" > /tmp/plan.json
-          [ -s /tmp/plan.json ] || { echo "The explore run returned no plan." >&2; exit 1; }
+          [ -s "$RUNNER_TEMP/plan.json" ] || { echo "The explore run returned no plan." >&2; exit 1; }
 
           # Every rule, written as "what is wrong". An empty list means apply.
           jq -r --argjson batch "$BATCH" '
@@ -250,7 +313,7 @@ jobs:
                  | "#\(.number) is a duplicate of #\(.duplicate_of), which is not a surviving issue in this batch.")
               ]
             | .[]
-          ' /tmp/plan.json > /tmp/problems.txt
+          ' "$RUNNER_TEMP/plan.json" > /tmp/problems.txt
 
           if [ -s /tmp/problems.txt ]; then
             echo "Refusing the plan. Nothing was written, and the finish job marks the batch agent:blocked." >&2
@@ -263,13 +326,12 @@ jobs:
         # They are the one thing the implementer most needs to read.
         run: |
           set -euo pipefail
-          # nullglob: an issue with no screenshots gets no --attach.
-          shopt -s nullglob
+          mkdir -p /tmp/comments
 
-          # Survivors first, so "closed as duplicate of #N" points at an issue
-          # that already has its findings on it.
-          for n in $(jq -r '.issues | sort_by([.duplicate_of != null, .number]) | .[].number' /tmp/plan.json); do
-            entry="$(jq -c --argjson n "$n" '.issues[] | select(.number == $n)' /tmp/plan.json)"
+          # One comment file per issue, prepared here, so the workers below
+          # only touch GitHub.
+          for n in $(jq -r '.issues[].number' "$RUNNER_TEMP/plan.json"); do
+            entry="$(jq -c --argjson n "$n" '.issues[] | select(.number == $n)' "$RUNNER_TEMP/plan.json")"
             dup="$(jq -r '.duplicate_of // empty' <<< "$entry")"
 
             if [ -n "$dup" ]; then
@@ -278,22 +340,41 @@ jobs:
               next="Explored. Settle the open questions, then label \`agent:implement\` yourself."
             fi
 
-            jq -r '.comment' <<< "$entry" > /tmp/comment.md
-            printf '\n\n---\n\n_%s_ [Logs](%s)\n' "$next" "$RUN_URL" >> /tmp/comment.md
+            jq -r '.comment' <<< "$entry" > "/tmp/comments/$n.md"
+            printf '\n\n---\n\n_%s_ [Logs](%s)\n' "$next" "$RUN_URL" >> "/tmp/comments/$n.md"
+          done
+
+          post_issue() {
+            n="$1"
+            dup="$(jq -r --argjson n "$n" '.issues[] | select(.number == $n) | .duplicate_of // empty' "$RUNNER_TEMP/plan.json")"
+
             # This issue's screenshots, /tmp/evidence/<n>-*.png. --attach
             # uploads them and swaps each path in the comment for its URL.
             attach=()
-            for png in /tmp/evidence/"$n"-*.png; do attach+=(--attach "$png"); done
-            gh issue comment "$n" --body-file /tmp/comment.md "${attach[@]}"
+            for png in /tmp/evidence/"$n"-*.png; do
+              [ -e "$png" ] || continue
+              attach+=(--attach "$png")
+            done
+            gh issue comment "$n" --body-file "/tmp/comments/$n.md" "${attach[@]}" > /dev/null
 
             # `agent:in-progress` comes off: this issue is done, and the
             # finish job leaves it alone.
-            gh issue edit "$n" --remove-label "agent:in-progress"
+            gh issue edit "$n" --remove-label "agent:in-progress" > /dev/null
             if [ -n "$dup" ]; then
               gh api --method PATCH "repos/$GH_REPO/issues/$n" \
                 -f state=closed -f state_reason=duplicate --silent
             fi
-          done
+          }
+          export -f post_issue
+
+          # Survivors first, so "closed as duplicate of #N" points at an issue
+          # that already has its findings on it. Within each phase, five at a
+          # time; each worker owns its issue, so a batch of ten takes two
+          # short rounds instead of ~45s of serial calls.
+          jq -r '.issues[] | select(.duplicate_of | not) | .number' "$RUNNER_TEMP/plan.json" |
+            xargs -P 5 -I{} bash -c 'post_issue {}'
+          jq -r '.issues[] | select(.duplicate_of) | .number' "$RUNNER_TEMP/plan.json" |
+            xargs -P 5 -I{} bash -c 'post_issue {}'
 
   # The two jobs above are one run, so the run's end is here: the same two
   # label steps that close every other agent workflow, over the whole batch.
@@ -316,18 +397,22 @@ jobs:
       - name: Mark blocked on failure
         if: contains(needs.*.result, 'failure')
         run: |
+          set -euo pipefail
           # Only the issues apply did not get to. One it did is already moved on.
-          for n in $(jq -r '.[]' <<< "$BATCH"); do
+          mark_blocked() {
+            n="$1"
             gh issue view "$n" --json labels --jq '.labels[].name' \
-              | grep -qx "agent:in-progress" || continue
+              | grep -qx "agent:in-progress" || return 0
             gh issue edit "$n" --add-label "agent:blocked" || true
             gh issue comment "$n" --body \
               "Explore run **failed** — [logs](${RUN_URL}). Re-add \`agent:explore\` to retry. <!-- factory:status -->"
-          done
+          }
+          export -f mark_blocked
+          jq -r '.[]' <<< "$BATCH" |
+            xargs -P 5 -I{} bash -c 'mark_blocked {}'
 
       - name: Always remove in-progress
         if: always()
         run: |
-          for n in $(jq -r '.[]' <<< "$BATCH"); do
-            gh issue edit "$n" --remove-label "agent:in-progress" || true
-          done
+          jq -r '.[]' <<< "$BATCH" |
+            xargs -P 5 -I{} gh issue edit {} --remove-label "agent:in-progress" || true
