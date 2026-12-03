@@ -173,7 +173,7 @@ jobs:
               | {number, labels}
             )' /tmp/explore/issues.json > /tmp/explore/relabel.json
             for n in $(jq -r '.[].number' /tmp/explore/relabel.json); do
-              jq -c --argjson n "$n" 'select(.number == $n) | .labels' \
+              jq -c --argjson n "$n" '.[] | select(.number == $n) | .labels' \
                 /tmp/explore/relabel.json > "/tmp/explore/labels-$n.json"
             done
             # Five at a time; each worker owns its issue. A failed PATCH
