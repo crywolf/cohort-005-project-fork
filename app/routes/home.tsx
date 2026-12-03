@@ -19,6 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
+import { getLandingLayout } from "~/modules/landing";
 import { DevUI } from "~/components/dev-ui";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -174,6 +175,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     countries,
   } = loaderData;
   const [isDark, setIsDark] = useState(false);
+  const layout = getLandingLayout();
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));
@@ -234,17 +236,17 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         </div>
       </header>
 
-      <section className="mx-auto max-w-6xl px-6 py-24 text-center">
+      <section className={layout.hero.section}>
         <h1 className="text-5xl font-bold tracking-tight sm:text-6xl">
           Learn to code,
           <br />
           <span className="text-muted-foreground">at your own pace</span>
         </h1>
-        <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
+        <p className={layout.hero.subtitle}>
           Structured courses built by experienced instructors. Track your
           progress, take quizzes, and build real-world skills.
         </p>
-        <div className="mt-10 flex items-center justify-center gap-4">
+        <div className={layout.hero.ctaRow}>
           <Button asChild size="lg">
             <Link to="/courses">
               Browse Courses
@@ -256,22 +258,22 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 
       <section className="border-y border-border bg-muted/50 py-16">
         <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 sm:grid-cols-3">
-          <div className="text-center">
-            <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-lg bg-primary/10">
+          <div className={layout.stats.card}>
+            <div className={layout.stats.icon}>
               <BookOpen className="size-6 text-primary" />
             </div>
             <p className="text-2xl font-bold">{totalCourses}</p>
             <p className="text-sm text-muted-foreground">Available Courses</p>
           </div>
-          <div className="text-center">
-            <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-lg bg-primary/10">
+          <div className={layout.stats.card}>
+            <div className={layout.stats.icon}>
               <GraduationCap className="size-6 text-primary" />
             </div>
             <p className="text-2xl font-bold">{totalCategories}</p>
             <p className="text-sm text-muted-foreground">Categories</p>
           </div>
-          <div className="text-center">
-            <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-lg bg-primary/10">
+          <div className={layout.stats.card}>
+            <div className={layout.stats.icon}>
               <Users className="size-6 text-primary" />
             </div>
             <p className="text-2xl font-bold">Self-paced</p>
@@ -341,9 +343,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       )}
 
       <footer className="border-t border-border py-8">
-        <div className="mx-auto max-w-6xl px-6 text-center text-sm text-muted-foreground">
-          Cadence
-        </div>
+        <div className={layout.footer}>Cadence</div>
       </footer>
 
       <DevUI
